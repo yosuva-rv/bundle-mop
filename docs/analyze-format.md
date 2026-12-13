@@ -157,7 +157,7 @@ a 61,657 B lazy-only chunk (moment + `Heavy.tsx`), so first-load is 573,606 B.
   fields, or a missing `meta` all throw `AdapterError`. Unknown record types, coverage gaps and a route count that
   doesn't match `meta` go into `warnings`. `allowUnknownSchema` parses a newer schema anyway, with a warning.
 - **Normalises** every module path and part `source_path` to a `SourceRef` whose `key` is stable across machines and
-  package managers: `app:<path in app>`, `pkg:<name>/<subpath>` (version kept separately; pnpm only),
+  package managers: `app:<path in app>`, `pkg:<name>/<subpath>` (version kept separately: from pnpm paths, or from the `<export>.versions.json` file that `compare` and the Action write by reading each package's `package.json` at capture time),
   `workspace:<path>`, `internal:<path>`, `external:<name>`. The app root is detected from the root `app/layout.*`.
 - **Annotates** modules (`layer`, `isClientBoundary`, `isDynamicEntry`, `isServerComponent`, `modifier: 'locals'`)
   and parts/outputs (`isClient`, `isLazy` / `isLazyOnly` from async-only groups).

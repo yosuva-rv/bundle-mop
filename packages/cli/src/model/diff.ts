@@ -26,7 +26,11 @@ export interface ContributionDiff {
   lazy: Delta;
   /** Summed per-part gzip across first-load + lazy. Estimate. */
   compressed: Delta;
-  /** pnpm-only: package versions on each side, set only when they differ. */
+  /**
+   * Package versions on each side, set only when both sides know them and they differ. Versions come from pnpm paths,
+   * or from node_modules at capture time (npm, Yarn, Bun); a side without them (an old cache, a hand-saved export) never
+   * shows a change.
+   */
   versions?: { base: string[]; pr: string[] };
   /** Moved between first-load and lazy (e.g. wrapped in / unwrapped from next/dynamic). */
   movedTo?: 'lazy' | 'firstLoad';
@@ -110,7 +114,7 @@ function diffContributions(base: Map<string, Acc>, pr: Map<string, Acc>): Contri
     if (any.packageName) d.packageName = any.packageName;
     const bv = b?.versions ?? new Set<string>();
     const pv = p?.versions ?? new Set<string>();
-    if (b && p && !sameSet(bv, pv)) d.versions = { base: [...bv].sort(), pr: [...pv].sort() };
+    if (b && p && bv.size && pv.size && !sameSet(bv, pv)) d.versions = { base: [...bv].sort(), pr: [...pv].sort() };
     if (d.status === 'unchanged' && (d.firstLoad.delta || d.lazy.delta || d.compressed.delta || d.versions)) {
       d.status = 'changed';
     }

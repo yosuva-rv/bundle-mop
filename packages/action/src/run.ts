@@ -6,14 +6,18 @@ import {
   captureBase,
   captureSnapshot,
   COMMENT_MARKER,
+  commitParents,
   findConfig,
   gitRoot as findGitRoot,
   loadConfig,
   parseNextAnalyzeExport,
+  readPackageVersions,
   renderMarkdown,
   resolveCommit,
 } from 'bundle-mop';
 import type { BudgetConfig, Finding } from 'bundle-mop';
+import { chooseBase } from './base.js';
+import type { PullRequestRefs } from './base.js';
 import { GitHubApiError, GitHubClient } from './github.js';
 import { appendSummary, InputError, log, readInputs, setOutput } from './inputs.js';
 import { failureFor, summarize } from './outcome.js';
@@ -31,14 +35,13 @@ export interface ActionResult {
 }
 
 interface PullRequestEvent {
-  pull_request?: { number: number; base?: { sha?: string } };
+  pull_request?: { number: number } & PullRequestRefs;
 }
 
 function readEvent(file: string | undefined): PullRequestEvent | undefined {
   if (!file || !fs.existsSync(file)) return undefined;
   return JSON.parse(fs.readFileSync(file, 'utf8')) as PullRequestEvent;
 }
-
 
 export async function runAction(env: NodeJS.ProcessEnv = process.env): Promise<ActionResult> {
   const inputs = readInputs(env);
@@ -52,8 +55,10 @@ export async function runAction(env: NodeJS.ProcessEnv = process.env): Promise<A
   const relApp = path.relative(gitRoot, appDir);
   if (relApp.startsWith('..') || path.isAbsolute(relApp)) throw new InputError(`working-directory ${appDir} is outside the repository ${gitRoot}`);
 
-  const baseRef = inputs.baseRef ?? pr?.base?.sha;
-  if (!baseRef) throw new InputError('Nothing to compare against: run on a pull_request event or set the base-ref input.');
+  const choice = inputs.baseRef ? { ref: inputs.baseRef, reason: 'the base-ref input' } : chooseBase(await commitParents(gitRoot), pr);
+  if (!choice) throw new InputError('Nothing to compare against: run on a pull_request event or set the base-ref input.');
+  const baseRef = choice.ref;
+  log.info(`Bundle Mop: comparing with ${baseRef.slice(0, 12)}, ${choice.reason}`);
 
   const prFile = path.join(tmp, 'pr.jsonl');
   const baseFile = path.join(tmp, 'base.jsonl');
@@ -88,8 +93,13 @@ export async function runAction(env: NodeJS.ProcessEnv = process.env): Promise<A
   }
 
   // Bytes, not strings: a big app's export can exceed V8's ~512 MB string limit.
-  const base = parseNextAnalyzeExport(fs.readFileSync(baseFile));
-  const head = parseNextAnalyzeExport(fs.readFileSync(prFile));
+  // Installed package versions, recorded at capture time (npm, Yarn and Bun paths carry none).
+  const withVersions = (file: string) => {
+    const packageVersions = readPackageVersions(file);
+    return packageVersions ? { packageVersions } : {};
+  };
+  const base = parseNextAnalyzeExport(fs.readFileSync(baseFile), withVersions(baseFile));
+  const head = parseNextAnalyzeExport(fs.readFileSync(prFile), withVersions(prFile));
   const { diff, findings, budgets } = analyze(base, head, { minBytes: inputs.minBytes, ...(config ? { config } : {}) });
   const markdown = renderMarkdown(diff, { findings, budgets, minBytes: inputs.minBytes });
 

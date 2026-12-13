@@ -21,6 +21,24 @@ export async function gitRoot(dir: string): Promise<string> {
   }
 }
 
+/**
+ * A commit's parent SHAs, read from the commit object itself. Works in shallow clones (CI's default depth 1), where
+ * `HEAD^1` doesn't resolve because the parents weren't fetched. Empty if the commit can't be read.
+ */
+export async function commitParents(root: string, rev = 'HEAD'): Promise<string[]> {
+  try {
+    const body = await git(['cat-file', '-p', rev], root);
+    const out: string[] = [];
+    for (const line of body.split('\n')) {
+      if (line === '') break; // headers end at the first blank line; the message follows
+      if (line.startsWith('parent ')) out.push(line.slice('parent '.length).trim());
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 /** Resolves a ref to a commit SHA, or undefined if it doesn't exist locally. */
 export async function tryCommit(root: string, ref: string): Promise<string | undefined> {
   try {

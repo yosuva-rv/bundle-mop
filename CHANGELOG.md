@@ -3,6 +3,21 @@
 All notable changes to Bundle Mop. The CLI (`bundle-mop` on npm) and the GitHub Action (`yosuva-rv/bundle-mop`)
 are versioned together. Until 1.0, minor versions may change output formats and defaults.
 
+## Unreleased
+
+- **Package versions for npm, Yarn and Bun.** Only pnpm install paths carry versions, so npm users saw
+  `16.4.6 → ?`, never got the "This PR changes Next.js …" note, and the duplicate-version rule couldn't work for them.
+  `compare` and the Action now read each package's version from `node_modules` while analyzing (saved next to the
+  export as `<export>.versions.json`, and with cached bases). A version change is shown only when both sides know
+  their versions, so caches from 0.3 never show "?" or a false "new duplicate". `duplicate-package` now suggests
+  `npm explain`, `pnpm why` or `yarn why`.
+- **Action: the right base commit by default.** On a pull request, GitHub checks out a merge commit; its first parent
+  is the exact base branch the merge was built on. The Action now compares with it, so changes merged into `main` by
+  others never show up as the PR's own. It used the event's `base.sha`, which can be older; teams worked around it
+  with `base-ref: HEAD^1`, which still works. Reads the parents from the commit object, so
+  it works in depth-1 checkouts.
+- Tested with Next.js 16.5.1: the analyzer format is unchanged.
+
 ## 0.3.1 (2026-11-24)
 
 - `lazy-load-candidate`: when the `"use client"` file imports the package itself, it now says to split that code into a

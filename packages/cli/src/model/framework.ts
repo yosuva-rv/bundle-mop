@@ -12,7 +12,7 @@ export interface FrameworkChange {
 }
 
 /**
- * Framework packages whose version changed between base and PR (pnpm layouts carry versions).
+ * Framework packages whose version changed between base and PR (versions from pnpm paths or recorded at capture time).
  * A Next.js upgrade changes the compiler and minifier, which shifts the size of every package a little
  * (seen on shadcn/ui: 16.4.2 → 16.4.5 moved ~1,600 modules by a few bytes each, +30 kB per page).
  */

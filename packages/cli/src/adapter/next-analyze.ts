@@ -24,6 +24,11 @@ export class AdapterError extends Error {
 export interface ParseOptions {
   /** Parse anyway when `schema_version` is not one we've verified (adds a warning instead of throwing). */
   allowUnknownSchema?: boolean;
+  /**
+   * Installed package versions by folder (relative to `[project]/`, as `packageRoot` gives it), from
+   * `collectPackageVersions` at capture time. Without it, only pnpm paths carry versions.
+   */
+  packageVersions?: Readonly<Record<string, string>>;
 }
 
 type Raw = Record<string, unknown>;
@@ -219,7 +224,7 @@ export function parseNextAnalyzeLines(lines: Iterable<string>, options: ParseOpt
   const refCache = new Map<string, ReturnType<typeof normalizePath>>();
   const ref = (p: string) => {
     let v = refCache.get(p);
-    if (!v) refCache.set(p, (v = normalizePath(p, appRoot)));
+    if (!v) refCache.set(p, (v = normalizePath(p, appRoot, options.packageVersions)));
     return v;
   };
 

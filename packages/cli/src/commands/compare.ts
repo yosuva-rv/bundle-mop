@@ -11,6 +11,8 @@ import { captureBase } from '../capture/base.js';
 import type { Echo } from '../capture/exec.js';
 import { defaultBase, gitRoot, isDirty, mergeBase, resolveCommit, tryCommit } from '../capture/git.js';
 import { captureSnapshot, resolveNext } from '../capture/snapshot.js';
+import { readPackageVersions, writePackageVersions } from '../capture/versions.js';
+import type { PackageVersions } from '../capture/versions.js';
 import { analyze } from '../pipeline.js';
 import { fail, failsOn, loadBudgets, parseReportOptions, renderReport, REPORT_OPTIONS, REPORT_USAGE } from './shared.js';
 import type { CommandResult, ReportOptions } from './shared.js';
@@ -57,17 +59,24 @@ export function readCache(appDir: string, sha: string): Buffer | undefined {
   return undefined;
 }
 
-/** Best-effort: a failed cache write never fails the command. Replaces an old uncompressed entry. */
-export function writeCache(appDir: string, sha: string, bytes: Uint8Array | string): void {
+/**
+ * Best-effort: a failed cache write never fails the command. Replaces an old uncompressed entry. The base checkout's
+ * package versions are cached beside the export (`<sha>.versions.json`), since that checkout is gone afterwards.
+ */
+export function writeCache(appDir: string, sha: string, bytes: Uint8Array | string, versions?: PackageVersions): void {
   const dir = cacheDirFor(appDir);
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, `${sha}.jsonl.gz`), zlib.gzipSync(bytes, { level: 6 }));
     fs.rmSync(path.join(dir, `${sha}.jsonl`), { force: true });
+    if (versions) writePackageVersions(path.join(dir, `${sha}.jsonl`), versions);
   } catch {
     // caching is best-effort
   }
 }
+
+/** Package versions cached with a base export; undefined for caches written before 0.4.0. */
+export const readCachedVersions = (appDir: string, sha: string) => readPackageVersions(path.join(cacheDirFor(appDir), `${sha}.jsonl`));
 
 const seconds = (start: number) => `${((performance.now() - start) / 1000).toFixed(1)}s`;
 
@@ -126,7 +135,7 @@ export async function compareCommand(argv: string[], io: CompareIO = defaultIO):
     // --- your branch -------------------------------------------------------------------
     let t = performance.now();
     const headFile = path.join(tmp, 'head.jsonl');
-    await captureSnapshot(appDir, 'bundle-mop-head', headFile, echo);
+    const { packageVersions: headVersions } = await captureSnapshot(appDir, 'bundle-mop-head', headFile, echo);
     io.progress(`  ✓ analyzed your branch (${seconds(t)})`);
 
     // --- base, from cache if we've seen this commit ------------------------------------
@@ -135,7 +144,8 @@ export async function compareCommand(argv: string[], io: CompareIO = defaultIO):
       const cached = readCache(appDir, sha);
       if (cached !== undefined) {
         try {
-          base = parseNextAnalyzeExport(cached);
+          const packageVersions = readCachedVersions(appDir, sha);
+          base = parseNextAnalyzeExport(cached, packageVersions ? { packageVersions } : {});
           io.progress(`  ✓ base ${sha.slice(0, 7)}: using cached analysis`);
         } catch {
           base = undefined; // corrupt or from an incompatible version: redo it
@@ -158,13 +168,14 @@ export async function compareCommand(argv: string[], io: CompareIO = defaultIO):
         onCleanupFailed: (dir) => io.progress(`  ! could not remove the temporary checkout ${dir}`),
       });
       const baseBytes = fs.readFileSync(baseFile);
-      base = parseNextAnalyzeExport(baseBytes);
-      writeCache(appDir, sha, baseBytes);
+      const baseVersions = readPackageVersions(baseFile);
+      base = parseNextAnalyzeExport(baseBytes, baseVersions ? { packageVersions: baseVersions } : {});
+      writeCache(appDir, sha, baseBytes, baseVersions);
       io.progress(`  ✓ analyzed base ${sha.slice(0, 7)} (${seconds(t)}; cached for next time)`);
     }
 
     // --- report ------------------------------------------------------------------------
-    const pr = parseNextAnalyzeExport(fs.readFileSync(headFile));
+    const pr = parseNextAnalyzeExport(fs.readFileSync(headFile), { packageVersions: headVersions });
     base.snapshotName = `${baseRef} @ ${sha.slice(0, 7)}`;
     pr.snapshotName = dirty ? 'working tree' : `HEAD @ ${head.slice(0, 7)}`;
     const config = loadBudgets(values.config, [appDir, root]);

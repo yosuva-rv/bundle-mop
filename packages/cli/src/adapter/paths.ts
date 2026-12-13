@@ -31,8 +31,27 @@ function pnpmVersion(rel: string, name: string): string | undefined {
   return version || undefined;
 }
 
-/** Turns an analyzer path (module `path` or part `source_path`) into a machine-independent ref. */
-export function normalizePath(path: string, appRoot: string): SourceRef {
+/**
+ * The installed package folder an analyzer path belongs to, relative to `[project]/`: `[project]/node_modules/a/node_modules/
+ * react-is/index.js` → `node_modules/a/node_modules/react-is`. Undefined outside `node_modules`.
+ */
+export function packageRoot(path: string): string | undefined {
+  if (!path.startsWith(PROJECT)) return undefined;
+  const rel = path.slice(PROJECT.length).replace(/ \[[\w-]+\] \([^()]*\)$/, '');
+  const nm = `/${rel}`.lastIndexOf('/node_modules/');
+  if (nm === -1) return undefined;
+  const after = rel.slice(nm + 'node_modules/'.length).split('/');
+  const nameLen = after[0]?.startsWith('@') ? 2 : 1;
+  if (after.length <= nameLen) return undefined;
+  return `${rel.slice(0, nm)}node_modules/${after.slice(0, nameLen).join('/')}`;
+}
+
+/**
+ * Turns an analyzer path (module `path` or part `source_path`) into a machine-independent ref. `versions` (package
+ * folder → version, read from `node_modules` at capture time) fills in versions for npm, Yarn and Bun layouts, whose
+ * paths carry none; pnpm paths carry their own.
+ */
+export function normalizePath(path: string, appRoot: string, versions?: Readonly<Record<string, string>>): SourceRef {
   // Some part source paths carry an ident tag, e.g. `…/x.module.css [app-client] (css module)`.
   path = path.replace(/ \[[\w-]+\] \([^()]*\)$/, '');
 
@@ -73,7 +92,8 @@ export function normalizePath(path: string, appRoot: string): SourceRef {
     const packageName = segs.slice(0, nameLen).join('/');
     const subpath = segs.slice(nameLen).join('/');
     const ref: SourceRef = { key: `pkg:${packageName}/${subpath}`, kind: 'package', packageName, subpath };
-    const packageVersion = pnpmVersion(rel, packageName);
+    const root = versions && packageRoot(path);
+    const packageVersion = pnpmVersion(rel, packageName) ?? (root ? versions[root] : undefined);
     if (packageVersion) ref.packageVersion = packageVersion;
     return ref;
   }

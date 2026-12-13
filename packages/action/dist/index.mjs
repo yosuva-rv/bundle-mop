@@ -62,14 +62,14 @@ function appendSummary(markdown, env = process.env) {
 }
 
 // src/run.ts
-import fs10 from "fs";
+import fs11 from "fs";
 import os2 from "os";
-import path8 from "path";
+import path9 from "path";
 
 // ../cli/src/commands/compare.ts
-import fs8 from "fs";
+import fs9 from "fs";
 import os from "os";
-import path7 from "path";
+import path8 from "path";
 import { performance } from "perf_hooks";
 import { parseArgs } from "util";
 import zlib from "zlib";
@@ -98,31 +98,41 @@ function pnpmVersion(rel, name) {
   const version = seg.slice(encoded.length).split("_")[0];
   return version || void 0;
 }
-function normalizePath(path9, appRoot) {
-  path9 = path9.replace(/ \[[\w-]+\] \([^()]*\)$/, "");
-  if (path9.startsWith(EXTERNALS)) {
-    const subpath = path9.slice(EXTERNALS.length);
+function packageRoot(path10) {
+  if (!path10.startsWith(PROJECT)) return void 0;
+  const rel = path10.slice(PROJECT.length).replace(/ \[[\w-]+\] \([^()]*\)$/, "");
+  const nm = `/${rel}`.lastIndexOf("/node_modules/");
+  if (nm === -1) return void 0;
+  const after = rel.slice(nm + "node_modules/".length).split("/");
+  const nameLen = after[0]?.startsWith("@") ? 2 : 1;
+  if (after.length <= nameLen) return void 0;
+  return `${rel.slice(0, nm)}node_modules/${after.slice(0, nameLen).join("/")}`;
+}
+function normalizePath(path10, appRoot, versions) {
+  path10 = path10.replace(/ \[[\w-]+\] \([^()]*\)$/, "");
+  if (path10.startsWith(EXTERNALS)) {
+    const subpath = path10.slice(EXTERNALS.length);
     return { key: `external:${subpath}`, kind: "external", subpath };
   }
-  if (path9.startsWith(TURBOPACK)) {
-    const subpath = `turbopack/${path9.slice(TURBOPACK.length)}`;
+  if (path10.startsWith(TURBOPACK)) {
+    const subpath = `turbopack/${path10.slice(TURBOPACK.length)}`;
     return { key: `internal:${subpath}`, kind: "internal", subpath };
   }
-  if (path9.startsWith(NEXT_GENERATED)) {
-    const subpath = `next/${path9.slice(NEXT_GENERATED.length)}`.replace(/_[0-9a-f]{6,}(?=\.)/g, "_*");
+  if (path10.startsWith(NEXT_GENERATED)) {
+    const subpath = `next/${path10.slice(NEXT_GENERATED.length)}`.replace(/_[0-9a-f]{6,}(?=\.)/g, "_*");
     return { key: `internal:${subpath}`, kind: "internal", subpath };
   }
-  if (path9.startsWith(CLIENT_FS)) {
-    const rest = path9.slice(CLIENT_FS.length);
+  if (path10.startsWith(CLIENT_FS)) {
+    const rest = path10.slice(CLIENT_FS.length);
     const dir = rest.slice(0, rest.lastIndexOf("/") + 1);
     const ext = /\.[a-z0-9]+$/i.exec(rest)?.[0] ?? "";
     const subpath = `${dir}*${ext}`;
     return { key: `generated:${subpath}`, kind: "generated", subpath };
   }
-  if (!path9.startsWith(PROJECT)) {
-    return { key: `unknown:${path9}`, kind: "unknown", subpath: path9 };
+  if (!path10.startsWith(PROJECT)) {
+    return { key: `unknown:${path10}`, kind: "unknown", subpath: path10 };
   }
-  const rel = path9.slice(PROJECT.length);
+  const rel = path10.slice(PROJECT.length);
   const slashed = `/${rel}`;
   const nm = slashed.lastIndexOf("/node_modules/");
   if (nm !== -1) {
@@ -131,7 +141,8 @@ function normalizePath(path9, appRoot) {
     const packageName = segs.slice(0, nameLen).join("/");
     const subpath = segs.slice(nameLen).join("/");
     const ref = { key: `pkg:${packageName}/${subpath}`, kind: "package", packageName, subpath };
-    const packageVersion = pnpmVersion(rel, packageName);
+    const root = versions && packageRoot(path10);
+    const packageVersion = pnpmVersion(rel, packageName) ?? (root ? versions[root] : void 0);
     if (packageVersion) ref.packageVersion = packageVersion;
     return ref;
   }
@@ -324,7 +335,7 @@ function parseNextAnalyzeLines(lines, options = {}) {
   const refCache = /* @__PURE__ */ new Map();
   const ref = (p) => {
     let v = refCache.get(p);
-    if (!v) refCache.set(p, v = normalizePath(p, appRoot));
+    if (!v) refCache.set(p, v = normalizePath(p, appRoot, options.packageVersions));
     return v;
   };
   const modules = /* @__PURE__ */ new Map();
@@ -389,8 +400,8 @@ function parseNextAnalyzeLines(lines, options = {}) {
 }
 
 // ../cli/src/capture/base.ts
-import fs6 from "fs";
-import path3 from "path";
+import fs7 from "fs";
+import path4 from "path";
 
 // ../cli/src/capture/exec.ts
 import { spawn } from "child_process";
@@ -465,6 +476,19 @@ async function gitRoot(dir) {
     throw new GitError(`${dir} is not inside a git repository.`);
   }
 }
+async function commitParents(root, rev = "HEAD") {
+  try {
+    const body = await git(["cat-file", "-p", rev], root);
+    const out = [];
+    for (const line of body.split("\n")) {
+      if (line === "") break;
+      if (line.startsWith("parent ")) out.push(line.slice("parent ".length).trim());
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
 async function tryCommit(root, ref) {
   try {
     return await git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], root);
@@ -524,8 +548,56 @@ function detectInstall(start, stop) {
 }
 
 // ../cli/src/capture/snapshot.ts
+import fs6 from "fs";
+import path3 from "path";
+
+// ../cli/src/capture/versions.ts
 import fs5 from "fs";
 import path2 from "path";
+var PATH_FIELD = /"(?:path|source_path)":"(\[project\]\/[^"]*)"/g;
+var LAYOUT = /\/app\/layout\.(?:tsx|ts|jsx|js)$/;
+var versionsFileFor = (exportFile) => `${exportFile}.versions.json`;
+function collectPackageVersions(exportBytes, appDir) {
+  const roots = /* @__PURE__ */ new Set();
+  const layouts = [];
+  for (const line of bufferLines(exportBytes)) {
+    if (!line.includes("[project]/")) continue;
+    for (const m of line.matchAll(PATH_FIELD)) {
+      const p = m[1];
+      if (p.includes("/node_modules/")) {
+        const root = packageRoot(p);
+        if (root && !root.includes("/.pnpm/") && !root.startsWith("node_modules/.pnpm/")) roots.add(root);
+      } else if (LAYOUT.test(p)) layouts.push(p);
+    }
+  }
+  const appRoot = detectAppRoot(layouts);
+  const projectRoot = path2.resolve(appDir, ...appRoot.split("/").filter(Boolean).map(() => ".."));
+  const out = {};
+  for (const root of [...roots].sort()) {
+    try {
+      const { version } = JSON.parse(fs5.readFileSync(path2.join(projectRoot, root, "package.json"), "utf8"));
+      if (typeof version === "string" && version) out[root] = version;
+    } catch {
+    }
+  }
+  return out;
+}
+function writePackageVersions(exportFile, versions) {
+  try {
+    fs5.writeFileSync(versionsFileFor(exportFile), JSON.stringify(versions));
+  } catch {
+  }
+}
+function readPackageVersions(exportFile) {
+  try {
+    const v = JSON.parse(fs5.readFileSync(versionsFileFor(exportFile), "utf8"));
+    return v && typeof v === "object" && !Array.isArray(v) ? v : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// ../cli/src/capture/snapshot.ts
 var MIN_NEXT = [16, 4];
 var SnapshotError = class extends Error {
   constructor(message) {
@@ -534,11 +606,11 @@ var SnapshotError = class extends Error {
   }
 };
 function findNextPackageJson(appDir) {
-  let dir = path2.resolve(appDir);
+  let dir = path3.resolve(appDir);
   for (; ; ) {
-    const candidate = path2.join(dir, "node_modules", "next", "package.json");
-    if (fs5.existsSync(candidate)) return fs5.realpathSync(candidate);
-    const parent = path2.dirname(dir);
+    const candidate = path3.join(dir, "node_modules", "next", "package.json");
+    if (fs6.existsSync(candidate)) return fs6.realpathSync(candidate);
+    const parent = path3.dirname(dir);
     if (parent === dir) return void 0;
     dir = parent;
   }
@@ -550,37 +622,39 @@ function resolveNext(appDir) {
       `Can't find the "next" package from ${appDir}. Run this inside a Next.js app with dependencies installed.`
     );
   }
-  const { version } = JSON.parse(fs5.readFileSync(pkgJson, "utf8"));
+  const { version } = JSON.parse(fs6.readFileSync(pkgJson, "utf8"));
   const [major = 0, minor = 0] = version.split(".").map((n) => Number.parseInt(n, 10));
   if (major < MIN_NEXT[0] || major === MIN_NEXT[0] && minor < MIN_NEXT[1]) {
     throw new SnapshotError(`Next.js ${version} found in ${appDir}; Bundle Mop needs ${MIN_NEXT.join(".")} or newer (for \`next analyze export\`).`);
   }
-  return { bin: path2.join(path2.dirname(pkgJson), "dist", "bin", "next"), version };
+  return { bin: path3.join(path3.dirname(pkgJson), "dist", "bin", "next"), version };
 }
 async function captureSnapshot(appDir, name, outFile, echo = "inherit") {
   const { bin, version } = resolveNext(appDir);
   const env = { ...process.env, NEXT_TELEMETRY_DISABLED: "1" };
   await exec(process.execPath, [bin, "analyze", "--output", "--snapshot", name], { cwd: appDir, env, echo });
   await exec(process.execPath, [bin, "analyze", "export", "--snapshot", name], { cwd: appDir, env, echo, stdoutFile: outFile });
-  if (!fs5.statSync(outFile).size) throw new SnapshotError(`\`next analyze export\` wrote nothing for snapshot "${name}" in ${appDir}.`);
-  return { nextVersion: version };
+  if (!fs6.statSync(outFile).size) throw new SnapshotError(`\`next analyze export\` wrote nothing for snapshot "${name}" in ${appDir}.`);
+  const packageVersions2 = collectPackageVersions(fs6.readFileSync(outFile), appDir);
+  writePackageVersions(outFile, packageVersions2);
+  return { nextVersion: version, packageVersions: packageVersions2 };
 }
 
 // ../cli/src/capture/base.ts
 async function captureBase(o) {
   const echo = o.echo ?? "inherit";
-  const worktree = path3.join(o.tmpDir, "base");
+  const worktree = path4.join(o.tmpDir, "base");
   await addWorktree(o.gitRoot, worktree, o.sha);
   try {
-    const baseApp = path3.join(worktree, o.relApp);
-    if (!fs6.existsSync(path3.join(baseApp, "package.json"))) {
+    const baseApp = path4.join(worktree, o.relApp);
+    if (!fs7.existsSync(path4.join(baseApp, "package.json"))) {
       throw new SnapshotError(`${o.relApp || "."} has no package.json at ${o.sha.slice(0, 7)}; nothing to compare against.`);
     }
     const detected = detectInstall(baseApp, worktree);
     const dir = detected?.dir ?? worktree;
     const command = o.installCommand ?? detected?.command;
     if (!command) throw new SnapshotError("No lockfile found for the base commit. Pass an install command.");
-    o.onInstall?.(command, path3.relative(worktree, dir) || ".");
+    o.onInstall?.(command, path4.relative(worktree, dir) || ".");
     await exec(command, [], { cwd: dir, shell: true, echo });
     o.onAnalyze?.();
     return await captureSnapshot(baseApp, "bundle-mop-base", o.outFile, echo);
@@ -590,7 +664,7 @@ async function captureBase(o) {
 }
 
 // ../cli/src/budgets/check.ts
-import path5 from "path";
+import path6 from "path";
 
 // ../cli/src/model/chains.ts
 var RouteGraph = class {
@@ -731,8 +805,8 @@ function formatBytes(n) {
 var formatDelta = (n) => n > 0 ? `+${formatBytes(n)}` : n === 0 ? "\xB10 B" : formatBytes(n);
 
 // ../cli/src/budgets/config.ts
-import fs7 from "fs";
-import path4 from "path";
+import fs8 from "fs";
+import path5 from "path";
 var CONFIG_FILE = "bundle-mop.config.json";
 var BUDGET_METRICS = ["firstLoad", "lazy", "client"];
 var ConfigError = class extends Error {
@@ -797,7 +871,7 @@ function parseConfig(text, source) {
 function loadConfig(file) {
   let text;
   try {
-    text = fs7.readFileSync(file, "utf8");
+    text = fs8.readFileSync(file, "utf8");
   } catch (e) {
     throw new ConfigError(`cannot read config: ${e.code ?? String(e)}`, file);
   }
@@ -805,8 +879,8 @@ function loadConfig(file) {
 }
 function findConfig(dirs) {
   for (const d of dirs) {
-    const f = path4.join(d, CONFIG_FILE);
-    if (fs7.existsSync(f)) return f;
+    const f = path5.join(d, CONFIG_FILE);
+    if (fs8.existsSync(f)) return f;
   }
   return void 0;
 }
@@ -876,8 +950,8 @@ function checkBudgets(diff, config, options = {}) {
   return { results, findings };
 }
 var shortPath = (p) => {
-  const rel = path5.relative(process.cwd(), path5.resolve(p));
-  return (rel && !rel.startsWith("..") && !path5.isAbsolute(rel) ? rel : p).replace(/\\/g, "/");
+  const rel = path6.relative(process.cwd(), path6.resolve(p));
+  return (rel && !rel.startsWith("..") && !path6.isAbsolute(rel) ? rel : p).replace(/\\/g, "/");
 };
 
 // ../cli/src/model/sizes.ts
@@ -939,7 +1013,7 @@ function diffContributions(base, pr) {
     if (any.packageName) d.packageName = any.packageName;
     const bv = b?.versions ?? /* @__PURE__ */ new Set();
     const pv = p?.versions ?? /* @__PURE__ */ new Set();
-    if (b && p && !sameSet(bv, pv)) d.versions = { base: [...bv].sort(), pr: [...pv].sort() };
+    if (b && p && bv.size && pv.size && !sameSet(bv, pv)) d.versions = { base: [...bv].sort(), pr: [...pv].sort() };
     if (d.status === "unchanged" && (d.firstLoad.delta || d.lazy.delta || d.compressed.delta || d.versions)) {
       d.status = "changed";
     }
@@ -1045,7 +1119,7 @@ function frameworkChanges(diff) {
 var compilerChanged = (diff) => frameworkChanges(diff).some((c) => c.name === "next");
 
 // ../cli/src/rules/rules.ts
-import path6 from "path";
+import path7 from "path";
 
 // ../cli/src/rules/catalog.ts
 var HEAVY_PACKAGES = [
@@ -1238,13 +1312,13 @@ function packageVersions(route) {
   return out;
 }
 var componentName = (key) => {
-  const base = path6.posix.basename(shortKey(key)).replace(/\.[jt]sx?$/, "");
-  const name = base === "index" ? path6.posix.basename(path6.posix.dirname(shortKey(key))) : base;
+  const base = path7.posix.basename(shortKey(key)).replace(/\.[jt]sx?$/, "");
+  const name = base === "index" ? path7.posix.basename(path7.posix.dirname(shortKey(key))) : base;
   const pascal = name.replace(/(^|[-_.\s]+)(\w)/g, (_, __, c) => c.toUpperCase());
   return /^[A-Za-z_$]/.test(pascal) ? pascal : `Lazy${pascal}`;
 };
 var importPath = (fromKey, toKey) => {
-  let rel = path6.posix.relative(path6.posix.dirname(shortKey(fromKey)), shortKey(toKey)).replace(/\.[jt]sx?$/, "");
+  let rel = path7.posix.relative(path7.posix.dirname(shortKey(fromKey)), shortKey(toKey)).replace(/\.[jt]sx?$/, "");
   if (!rel.startsWith(".")) rel = `./${rel}`;
   return rel;
 };
@@ -1443,15 +1517,17 @@ module.exports = { experimental: { optimizePackageImports: ['${name}'] } };
 };
 var duplicatePackage = {
   id: "duplicate-package",
-  description: "The same package ships in more than one version on a route (pnpm layouts only).",
+  description: "The same package ships in more than one version on a route.",
   check(ctx) {
     const out = [];
     const before = packageVersions(ctx.base.routes.get(ctx.route.route));
     const after = packageVersions(prRoute(ctx));
     const parts = prRoute(ctx)?.parts.filter((p) => p.isClient) ?? [];
+    const baseHas = new Set(ctx.base.routes.get(ctx.route.route)?.parts.filter((p) => p.isClient && p.source.packageName).map((p) => p.source.packageName));
     for (const [name, versions] of after) {
       if (versions.size < 2 || isFrameworkPackage(name)) continue;
       const was = before.get(name) ?? /* @__PURE__ */ new Set();
+      if (!was.size && baseHas.has(name)) continue;
       if (was.size === versions.size && [...versions].every((v) => was.has(v))) continue;
       const list = [...versions].sort();
       const perVersion = list.map((v) => {
@@ -1467,7 +1543,7 @@ var duplicatePackage = {
         severity: "warning",
         title: `${name} ships in ${list.length} versions: ${list.join(", ")}`,
         message: `Browser JS on this route includes ${name} ${perVersion.join(" and ")}.`,
-        suggestion: `Align the versions so one copy ships: run \`pnpm why ${name}\` to see who depends on each, then upgrade the dependent or add a pnpm override.`,
+        suggestion: `Align the versions so one copy ships: run \`npm explain ${name}\`, \`pnpm why ${name}\` or \`yarn why ${name}\` to see who depends on each, then upgrade the dependent or pin one version (npm \`overrides\`, pnpm \`pnpm.overrides\`, Yarn \`resolutions\`).`,
         subject: `pkg:${name}`,
         packageName: name,
         bytes: smallest
@@ -1876,7 +1952,7 @@ temporary git worktree and its result is cached by commit.
 ${REPORT_USAGE}`;
 
 // ../cli/src/commands/diff.ts
-import fs9 from "fs";
+import fs10 from "fs";
 import { parseArgs as parseArgs2 } from "util";
 import zlib2 from "zlib";
 var DIFF_USAGE = `Usage: bundle-mop diff <base-export> <pr-export> [options]
@@ -1906,6 +1982,16 @@ Usage:
 Docs: https://github.com/yosuva-rv/bundle-mop
 `;
 
+// src/base.ts
+function chooseBase(parents, pr) {
+  const head = pr?.head?.sha;
+  if (head && parents.length === 2 && parents[1] === head && parents[0]) {
+    return { ref: parents[0], reason: "the base branch this pull request merge commit was built on (HEAD^1)" };
+  }
+  if (pr?.base?.sha) return { ref: pr.base.sha, reason: "the pull request's base commit" };
+  return void 0;
+}
+
 // src/github.ts
 var GitHubApiError = class extends Error {
   constructor(status, message) {
@@ -1926,7 +2012,7 @@ var GitHubClient = class {
   repo;
   apiUrl;
   fetchImpl;
-  async request(method, path9, body) {
+  async request(method, path10, body) {
     const init = {
       method,
       headers: {
@@ -1938,14 +2024,14 @@ var GitHubClient = class {
       }
     };
     if (body !== void 0) init.body = JSON.stringify(body);
-    const res = await this.fetchImpl(`${this.apiUrl}${path9}`, init);
+    const res = await this.fetchImpl(`${this.apiUrl}${path10}`, init);
     if (!res.ok) {
       let detail = "";
       try {
         detail = (await res.json()).message ?? "";
       } catch {
       }
-      throw new GitHubApiError(res.status, `GitHub API ${method} ${path9} failed: ${res.status}${detail ? ` ${detail}` : ""}`);
+      throw new GitHubApiError(res.status, `GitHub API ${method} ${path10} failed: ${res.status}${detail ? ` ${detail}` : ""}`);
     }
     return await res.json();
   }
@@ -1993,23 +2079,25 @@ function failureFor(findings, failOn) {
 
 // src/run.ts
 function readEvent(file) {
-  if (!file || !fs10.existsSync(file)) return void 0;
-  return JSON.parse(fs10.readFileSync(file, "utf8"));
+  if (!file || !fs11.existsSync(file)) return void 0;
+  return JSON.parse(fs11.readFileSync(file, "utf8"));
 }
 async function runAction(env = process.env) {
   const inputs = readInputs(env);
   const workspace = env.GITHUB_WORKSPACE || process.cwd();
-  const tmp = fs10.mkdtempSync(path8.join(env.RUNNER_TEMP || os2.tmpdir(), "bundle-mop-"));
+  const tmp = fs11.mkdtempSync(path9.join(env.RUNNER_TEMP || os2.tmpdir(), "bundle-mop-"));
   const event = readEvent(env.GITHUB_EVENT_PATH);
   const pr = event?.pull_request;
-  const gitRoot2 = path8.resolve(await gitRoot(workspace));
-  const appDir = path8.resolve(workspace, inputs.workingDirectory);
-  const relApp = path8.relative(gitRoot2, appDir);
-  if (relApp.startsWith("..") || path8.isAbsolute(relApp)) throw new InputError(`working-directory ${appDir} is outside the repository ${gitRoot2}`);
-  const baseRef = inputs.baseRef ?? pr?.base?.sha;
-  if (!baseRef) throw new InputError("Nothing to compare against: run on a pull_request event or set the base-ref input.");
-  const prFile = path8.join(tmp, "pr.jsonl");
-  const baseFile = path8.join(tmp, "base.jsonl");
+  const gitRoot2 = path9.resolve(await gitRoot(workspace));
+  const appDir = path9.resolve(workspace, inputs.workingDirectory);
+  const relApp = path9.relative(gitRoot2, appDir);
+  if (relApp.startsWith("..") || path9.isAbsolute(relApp)) throw new InputError(`working-directory ${appDir} is outside the repository ${gitRoot2}`);
+  const choice = inputs.baseRef ? { ref: inputs.baseRef, reason: "the base-ref input" } : chooseBase(await commitParents(gitRoot2), pr);
+  if (!choice) throw new InputError("Nothing to compare against: run on a pull_request event or set the base-ref input.");
+  const baseRef = choice.ref;
+  log.info(`Bundle Mop: comparing with ${baseRef.slice(0, 12)}, ${choice.reason}`);
+  const prFile = path9.join(tmp, "pr.jsonl");
+  const baseFile = path9.join(tmp, "base.jsonl");
   log.group("Bundle Mop: analyze this commit");
   const { nextVersion } = await captureSnapshot(appDir, "bundle-mop-head", prFile, "inherit");
   log.endGroup();
@@ -2027,22 +2115,26 @@ async function runAction(env = process.env) {
     onCleanupFailed: (dir) => log.warning(`Could not remove worktree ${dir}`)
   });
   log.endGroup();
-  const configFile = inputs.config ? path8.resolve(gitRoot2, inputs.config) : findConfig([appDir, gitRoot2]);
+  const configFile = inputs.config ? path9.resolve(gitRoot2, inputs.config) : findConfig([appDir, gitRoot2]);
   let config;
   if (configFile) {
     config = loadConfig(configFile);
-    const rel = path8.relative(gitRoot2, configFile);
-    config.source = rel && !rel.startsWith("..") && !path8.isAbsolute(rel) ? rel.replace(/\\/g, "/") : configFile;
+    const rel = path9.relative(gitRoot2, configFile);
+    config.source = rel && !rel.startsWith("..") && !path9.isAbsolute(rel) ? rel.replace(/\\/g, "/") : configFile;
     log.info(`Bundle Mop: budgets from ${config.source} (${config.budgets.length} entr${config.budgets.length === 1 ? "y" : "ies"})`);
   }
-  const base = parseNextAnalyzeExport(fs10.readFileSync(baseFile));
-  const head = parseNextAnalyzeExport(fs10.readFileSync(prFile));
+  const withVersions = (file) => {
+    const packageVersions2 = readPackageVersions(file);
+    return packageVersions2 ? { packageVersions: packageVersions2 } : {};
+  };
+  const base = parseNextAnalyzeExport(fs11.readFileSync(baseFile), withVersions(baseFile));
+  const head = parseNextAnalyzeExport(fs11.readFileSync(prFile), withVersions(prFile));
   const { diff, findings, budgets } = analyze(base, head, { minBytes: inputs.minBytes, ...config ? { config } : {} });
   const markdown = renderMarkdown(diff, { findings, budgets, minBytes: inputs.minBytes });
-  const reportPath = path8.join(tmp, "bundle-mop.md");
-  const jsonPath = path8.join(tmp, "bundle-mop.json");
-  fs10.writeFileSync(reportPath, markdown);
-  fs10.writeFileSync(jsonPath, JSON.stringify({ baseSha, nextVersion, ...diff, budgets, findings }, null, 2));
+  const reportPath = path9.join(tmp, "bundle-mop.md");
+  const jsonPath = path9.join(tmp, "bundle-mop.json");
+  fs11.writeFileSync(reportPath, markdown);
+  fs11.writeFileSync(jsonPath, JSON.stringify({ baseSha, nextVersion, ...diff, budgets, findings }, null, 2));
   appendSummary(markdown, env);
   const outcome = summarize(diff, inputs.minBytes);
   const budgetsExceeded = budgets.filter((b) => b.status === "over").length;

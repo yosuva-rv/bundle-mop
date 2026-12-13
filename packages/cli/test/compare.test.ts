@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { exec, ExecError } from '../src/capture/exec.js';
-import { defaultBase, GitError, isDirty, mergeBase, resolveCommit, tryCommit } from '../src/capture/git.js';
+import { commitParents, defaultBase, GitError, isDirty, mergeBase, resolveCommit, tryCommit } from '../src/capture/git.js';
 import { cacheDirFor, compareCommand, readCache, writeCache } from '../src/commands/compare.js';
 import { renderReport } from '../src/commands/shared.js';
 import { main } from '../src/index.js';
@@ -184,5 +184,30 @@ describe('main(): stdout vs stderr', () => {
     expect(report.code).toBe(1);
     expect(report.error).toBeUndefined();
     expect(JSON.parse(report.output).budgets[0].status).toBe('over');
+  });
+});
+
+describe('commitParents (the Action reads the PR merge commit with it)', { timeout: 30_000 }, () => {
+  it('reads both parents of a merge commit, also from a depth-1 clone like CI makes', async () => {
+    const dir = repo();
+    const base0 = g(dir, 'rev-parse', 'HEAD');
+    g(dir, 'checkout', '-q', '-b', 'feature');
+    fs.writeFileSync(path.join(dir, 'b.txt'), 'pr\n');
+    g(dir, 'add', '.');
+    g(dir, 'commit', '-q', '-m', 'pr change');
+    const prHead = g(dir, 'rev-parse', 'HEAD');
+    g(dir, 'checkout', '-q', 'main');
+    fs.writeFileSync(path.join(dir, 'c.txt'), 'main moved\n');
+    g(dir, 'add', '.');
+    g(dir, 'commit', '-q', '-m', 'main change');
+    const baseTip = g(dir, 'rev-parse', 'HEAD');
+    g(dir, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature');
+    expect(await commitParents(dir)).toEqual([baseTip, prHead]);
+    expect(await commitParents(dir, base0)).toEqual([]);
+
+    const shallow = path.join(tmpRoot, `shallow${n++}`);
+    g(tmpRoot, 'clone', '-q', '--depth=1', `file://${dir.replace(/\\/g, '/')}`, shallow);
+    expect(await tryCommit(shallow, 'HEAD^1')).toBeUndefined(); // why HEAD^1 can't simply be resolved in CI
+    expect(await commitParents(shallow)).toEqual([baseTip, prHead]);
   });
 });

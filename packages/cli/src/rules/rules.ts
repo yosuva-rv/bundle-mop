@@ -344,18 +344,21 @@ export const optimizePackageImports: Rule = {
   },
 };
 
-/** A package now ships in two or more versions on a route (pnpm layouts). */
+/** A package now ships in two or more versions on a route. Needs versions: pnpm paths, or recorded at capture time. */
 export const duplicatePackage: Rule = {
   id: 'duplicate-package',
-  description: 'The same package ships in more than one version on a route (pnpm layouts only).',
+  description: 'The same package ships in more than one version on a route.',
   check(ctx) {
     const out: RouteFinding[] = [];
     const before = packageVersions(ctx.base.routes.get(ctx.route.route));
     const after = packageVersions(prRoute(ctx));
     const parts = prRoute(ctx)?.parts.filter((p) => p.isClient) ?? [];
+    const baseHas = new Set(ctx.base.routes.get(ctx.route.route)?.parts.filter((p) => p.isClient && p.source.packageName).map((p) => p.source.packageName as string));
     for (const [name, versions] of after) {
       if (versions.size < 2 || isFrameworkPackage(name)) continue;
       const was = before.get(name) ?? new Set<string>();
+      // The base shipped this package but recorded no versions (a cache from before 0.4.0): we can't tell if it's new.
+      if (!was.size && baseHas.has(name)) continue;
       if (was.size === versions.size && [...versions].every((v) => was.has(v))) continue; // not new in this PR
       const list = [...versions].sort();
       const perVersion = list.map((v) => {
@@ -371,7 +374,7 @@ export const duplicatePackage: Rule = {
         severity: 'warning',
         title: `${name} ships in ${list.length} versions: ${list.join(', ')}`,
         message: `Browser JS on this route includes ${name} ${perVersion.join(' and ')}.`,
-        suggestion: `Align the versions so one copy ships: run \`pnpm why ${name}\` to see who depends on each, then upgrade the dependent or add a pnpm override.`,
+        suggestion: `Align the versions so one copy ships: run \`npm explain ${name}\`, \`pnpm why ${name}\` or \`yarn why ${name}\` to see who depends on each, then upgrade the dependent or pin one version (npm \`overrides\`, pnpm \`pnpm.overrides\`, Yarn \`resolutions\`).`,
         subject: `pkg:${name}`,
         packageName: name,
         bytes: smallest,

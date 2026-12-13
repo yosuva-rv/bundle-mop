@@ -62,7 +62,7 @@ jobs:
         #   working-directory: apps/web   # if your app isn't at the repo root
 ```
 
-**Requires Next.js 16.4 or newer.** It reads Next's own bundle analyzer (`next analyze`); no extra build plugin needed.
+**Requires Next.js 16.4 or newer** (tested up to 16.5). It reads Next's own bundle analyzer (`next analyze`); no extra build plugin needed.
 
 ## Size budgets (optional)
 

@@ -46,7 +46,7 @@ Cost per run: one extra dependency install plus two `next analyze` runs (each a 
 | Input | Default | |
 |---|---|---|
 | `working-directory` | `.` | The Next.js app, relative to the repository root |
-| `base-ref` | PR base commit | Commit or ref to compare against (required outside `pull_request` events) |
+| `base-ref` | the merge commit's base | Commit or ref to compare against (required outside `pull_request` events). By default, when the job checks out GitHub's PR merge commit (the `actions/checkout` default), its first parent: the exact base branch the merge was built on, so changes others merged into it don't show up as yours. If the job checks out the PR head instead, the event's base commit. |
 | `install-command` | from lockfile | Runs in the lockfile's directory in the base checkout |
 | `min-bytes` | `1000` | Noise floor: smaller changes are hidden and never flagged |
 | `comment` | `true` | Create or update the PR comment |

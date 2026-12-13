@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { exec } from './exec.js';
 import type { Echo } from './exec.js';
+import { collectPackageVersions, writePackageVersions } from './versions.js';
+import type { PackageVersions } from './versions.js';
 
 /** `next analyze export` (JSON Lines) shipped in Next.js 16.4. */
 export const MIN_NEXT = [16, 4] as const;
@@ -45,12 +47,22 @@ export function resolveNext(appDir: string): { bin: string; version: string } {
   return { bin: path.join(path.dirname(pkgJson), 'dist', 'bin', 'next'), version };
 }
 
-/** Runs `next analyze --output --snapshot <name>` then `next analyze export --snapshot <name> > outFile`. */
-export async function captureSnapshot(appDir: string, name: string, outFile: string, echo: Echo = 'inherit'): Promise<{ nextVersion: string }> {
+/**
+ * Runs `next analyze --output --snapshot <name>` then `next analyze export --snapshot <name> > outFile`, and records the
+ * installed package versions next to it (`versionsFileFor(outFile)`), while node_modules is still there to read.
+ */
+export async function captureSnapshot(
+  appDir: string,
+  name: string,
+  outFile: string,
+  echo: Echo = 'inherit',
+): Promise<{ nextVersion: string; packageVersions: PackageVersions }> {
   const { bin, version } = resolveNext(appDir);
   const env = { ...process.env, NEXT_TELEMETRY_DISABLED: '1' };
   await exec(process.execPath, [bin, 'analyze', '--output', '--snapshot', name], { cwd: appDir, env, echo });
   await exec(process.execPath, [bin, 'analyze', 'export', '--snapshot', name], { cwd: appDir, env, echo, stdoutFile: outFile });
   if (!fs.statSync(outFile).size) throw new SnapshotError(`\`next analyze export\` wrote nothing for snapshot "${name}" in ${appDir}.`);
-  return { nextVersion: version };
+  const packageVersions = collectPackageVersions(fs.readFileSync(outFile), appDir);
+  writePackageVersions(outFile, packageVersions);
+  return { nextVersion: version, packageVersions };
 }
