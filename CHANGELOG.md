@@ -3,7 +3,7 @@
 All notable changes to Bundle Mop. The CLI (`bundle-mop` on npm) and the GitHub Action (`yosuva-rv/bundle-mop`)
 are versioned together. Until 1.0, minor versions may change output formats and defaults.
 
-## Unreleased
+## 0.4.0 (2026-12-13)
 
 - **Package versions for npm, Yarn and Bun.** Only pnpm install paths carry versions, so npm users saw
   `16.4.6 → ?`, never got the "This PR changes Next.js …" note, and the duplicate-version rule couldn't work for them.
